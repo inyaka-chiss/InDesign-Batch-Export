@@ -1,0 +1,7 @@
+# Windows / macOS / editor files
+Thumbs.db
+.DS_Store
+*.bak
+*.tmp
+*.log
+.vscode/

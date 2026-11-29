@@ -1,0 +1,596 @@
+﻿#target "InDesign"
+
+/************************************************************
+ * EXPORTADOR MASIVO INDESIGN A JPG
+ * Compatible con Adobe InDesign ExtendScript
+ * Selector de carpetas de Windows y registro LOG.
+ ************************************************************/
+
+
+// ==========================================================
+// 1. CONFIGURACION GENERAL
+// ==========================================================
+
+var CONFIG = {
+
+    // CALIDAD JPG
+    // JPEGOptionsQuality.MAXIMUM = Calidad maxima
+    // JPEGOptionsQuality.HIGH    = Calidad alta
+    // JPEGOptionsQuality.MEDIUM  = Calidad media
+    // JPEGOptionsQuality.LOW     = Calidad baja
+    calidad: JPEGOptionsQuality.MAXIMUM,
+
+    // RESOLUCION DE EXPORTACION
+    // 72  = Pantalla
+    // 150 = Calidad intermedia
+    // 300 = Impresion de alta calidad
+    resolucion: 300,
+
+    // NIVELES DE SUBCARPETAS
+    // 0  = Solo carpeta principal
+    // 1  = Un nivel de subcarpetas
+    // 2  = Dos niveles de subcarpetas
+    // 3  = Tres niveles de subcarpetas
+    // -1 = Todos los niveles
+    nivelesSubcarpetas: 1,
+
+    // EXPORTACION DE PAGINAS
+    // true  = Un JPG independiente por pagina
+    // false = Un JPG del documento completo
+    paginasIndividuales: true,
+
+    // ANTIALIASING
+    // true  = Suaviza bordes y elementos
+    // false = Desactiva suavizado
+    antialias: true,
+
+    // EXPORTAR PLIEGOS
+    // false = Paginas individuales
+    // true  = Paginas enfrentadas
+    pliegos: false,
+
+    // REEMPLAZAR ARCHIVOS EXISTENTES
+    // true  = Reemplaza JPG existentes
+    // false = No reemplaza
+    reemplazarExistentes: true,
+
+    // CERRAR DOCUMENTOS
+    // true  = Cierra sin guardar cambios
+    // false = Guarda antes de cerrar
+    cerrarSinGuardar: true,
+
+    // GENERAR ARCHIVO LOG
+    // true  = Guarda un registro detallado en la carpeta temporal
+    // false = No genera el LOG principal
+    generarLog: true,
+
+    // MOSTRAR INFORME FINAL
+    mostrarInforme: true
+
+};
+
+
+// ==========================================================
+// 2. FUNCIONES GENERALES Y REGISTRO LOG
+// ==========================================================
+
+var logFile = null;
+var logFolder = Folder(Folder.temp.fsName + "/InDesign_JPG_Export");
+
+function safeName(name) {
+    return name.replace(/[\\\/:*?"<>|]/g, "_");
+}
+
+function pad(number) {
+    return ("000" + number).slice(-3);
+}
+
+function twoDigits(number) {
+    return ("0" + number).slice(-2);
+}
+
+function getTimestamp() {
+    var d = new Date();
+    return d.getFullYear() +
+        twoDigits(d.getMonth() + 1) +
+        twoDigits(d.getDate()) + "_" +
+        twoDigits(d.getHours()) +
+        twoDigits(d.getMinutes()) +
+        twoDigits(d.getSeconds());
+}
+
+function getDateTime() {
+    return new Date().toString();
+}
+
+function getErrorDetails(e) {
+    var message = e.message || String(e);
+    if (e.number !== undefined) message += " | Codigo: " + e.number;
+    if (e.line !== undefined) message += " | Linea: " + e.line;
+    return message;
+}
+
+function formatMB(bytes) {
+    return (bytes / 1048576).toFixed(2) + " MB";
+}
+
+function createLog() {
+    if (!CONFIG.generarLog) return;
+
+    if (!logFolder.exists && !logFolder.create()) {
+        throw new Error("No se pudo crear la carpeta LOG: " + logFolder.fsName);
+    }
+
+    logFile = File(logFolder.fsName + "/Exportacion_JPG_" + getTimestamp() + ".log");
+    logFile.encoding = "UTF-8";
+
+    if (!logFile.open("w")) {
+        throw new Error("No se pudo crear el archivo LOG.");
+    }
+
+    logFile.writeln("========================================");
+    logFile.writeln("REGISTRO DE EXPORTACION INDESIGN JPG");
+    logFile.writeln("========================================");
+    logFile.writeln("Inicio: " + getDateTime());
+    logFile.writeln("Resolucion: " + CONFIG.resolucion + " DPI");
+    logFile.writeln("Calidad: " + String(CONFIG.calidad));
+    logFile.writeln("Niveles de busqueda: " + CONFIG.nivelesSubcarpetas);
+    logFile.writeln("");
+    logFile.close();
+}
+
+function writeLog(message) {
+    if (!CONFIG.generarLog || !logFile) return;
+    if (logFile.open("a")) {
+        logFile.writeln("[" + getDateTime() + "] " + message);
+        logFile.close();
+    }
+}
+
+function writeError(title, error) {
+    writeLog("ERROR: " + title);
+    writeLog("DETALLE: " + getErrorDetails(error));
+}
+
+
+// ==========================================================
+// 3. SELECTOR DE CARPETAS DE WINDOWS
+// ==========================================================
+
+// Abre el cuadro de Windows con acceso rapido y navegacion.
+// Se inicia PowerShell mediante un archivo BAT usando File.execute(),
+// metodo que fue probado desde el entorno ExtendScript del usuario.
+// El LOG independiente del selector se guarda directamente en %TEMP%.
+
+function selectWindowsFolder(title) {
+
+    var tempPath = Folder.temp.fsName;
+    var stamp = (new Date()).getTime();
+
+    var psFile = File(tempPath + "/InDesign_JPG_Selector_" + stamp + ".ps1");
+    var batFile = File(tempPath + "/InDesign_JPG_Selector_" + stamp + ".bat");
+    var resultFile = File(tempPath + "/InDesign_JPG_Carpeta_" + stamp + ".txt");
+    var selectorLog = File(tempPath + "/InDesign_JPG_Selector_Error.log");
+
+    function psQuote(value) {
+        return "'" + value.replace(/'/g, "''") + "'";
+    }
+
+    function selectorWriteLog(message) {
+        selectorLog.encoding = "UTF-8";
+        if (selectorLog.open("a")) {
+            selectorLog.writeln("[" + new Date().toString() + "] " + message);
+            selectorLog.close();
+        }
+    }
+
+    try {
+
+        if (resultFile.exists) resultFile.remove();
+
+        var psScript = [
+            "Add-Type -AssemblyName System.Windows.Forms",
+            "$dialog = New-Object System.Windows.Forms.OpenFileDialog",
+            "$dialog.Title = " + psQuote(title),
+            "$dialog.Filter = 'Todos los archivos (*.*)|*.*'",
+            "$dialog.CheckFileExists = $false",
+            "$dialog.CheckPathExists = $true",
+            "$dialog.ValidateNames = $false",
+            "$dialog.Multiselect = $false",
+            "$dialog.FileName = 'SELECCIONAR ESTA CARPETA'",
+            "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {",
+            "  $folder = [System.IO.Path]::GetDirectoryName($dialog.FileName)",
+            "  [System.IO.File]::WriteAllText(" + psQuote(resultFile.fsName) + ", $folder, [System.Text.Encoding]::UTF8)",
+            "} else {",
+            "  [System.IO.File]::WriteAllText(" + psQuote(resultFile.fsName) + ", 'CANCELLED')",
+            "}"
+        ].join("\r\n");
+
+        psFile.encoding = "UTF-8";
+        if (!psFile.open("w")) throw new Error("No se pudo crear el archivo PowerShell.");
+        psFile.write(psScript);
+        psFile.close();
+
+        var batScript =
+            '@echo off\r\n' +
+            'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Normal -File "' +
+            psFile.fsName + '"\r\n';
+
+        batFile.encoding = "UTF-8";
+        if (!batFile.open("w")) throw new Error("No se pudo crear el archivo BAT.");
+        batFile.write(batScript);
+        batFile.close();
+
+        selectorWriteLog("Iniciando selector: " + title);
+        selectorWriteLog("Archivo BAT: " + batFile.fsName);
+
+        if (!batFile.execute()) {
+            throw new Error("Windows no pudo iniciar el archivo BAT.");
+        }
+
+        // Esperar hasta cinco minutos a que el usuario seleccione una carpeta.
+        var startTime = new Date().getTime();
+        var timeout = 300000;
+
+        while (!resultFile.exists &&
+               (new Date().getTime() - startTime) < timeout) {
+            $.sleep(250);
+        }
+
+        if (!resultFile.exists) {
+            throw new Error("Tiempo agotado esperando la seleccion de carpeta.");
+        }
+
+        resultFile.encoding = "UTF-8";
+        if (!resultFile.open("r")) {
+            throw new Error("No se pudo leer el resultado del selector.");
+        }
+
+        var selectedPath = resultFile.read();
+        resultFile.close();
+
+        selectedPath = selectedPath.replace(/^\uFEFF/, "");
+        selectedPath = selectedPath.replace(/^\s+|\s+$/g, "");
+
+        if (selectedPath === "CANCELLED" || !selectedPath) {
+            selectorWriteLog("El usuario cancelo la seleccion: " + title);
+            return null;
+        }
+
+        var selectedFolder = Folder(selectedPath);
+        if (!selectedFolder.exists) {
+            throw new Error("La carpeta seleccionada no existe: " + selectedPath);
+        }
+
+        selectorWriteLog("Carpeta seleccionada: " + selectedFolder.fsName);
+        return selectedFolder;
+
+    } catch (e) {
+
+        selectorWriteLog("ERROR en selector: " + getErrorDetails(e));
+        alert(
+            "Error en el selector de carpetas de Windows:\n\n" +
+            getErrorDetails(e) +
+            "\n\nRegistro del selector:\n" + selectorLog.fsName
+        );
+        return null;
+
+    } finally {
+
+        if (psFile.exists) psFile.remove();
+        if (batFile.exists) batFile.remove();
+
+    }
+}
+
+
+// ==========================================================
+// 4. BUSQUEDA RECURSIVA DE DOCUMENTOS INDD
+// ==========================================================
+
+function findIndd(folder, currentLevel, maxLevel, results) {
+
+    var items = folder.getFiles();
+
+    for (var i = 0; i < items.length; i++) {
+
+        var item = items[i];
+
+        if (item instanceof File && /\.indd$/i.test(item.name)) {
+            results.push(item);
+
+        } else if (item instanceof Folder) {
+
+            if (maxLevel === -1 || currentLevel < maxLevel) {
+                findIndd(item, currentLevel + 1, maxLevel, results);
+            }
+        }
+    }
+}
+
+
+// ==========================================================
+// 5. SELECCION DE CARPETAS Y PREPARACION DEL LOG
+// ==========================================================
+
+var source = selectWindowsFolder(
+    "Selecciona la carpeta principal con archivos INDD"
+);
+
+if (!source) exit();
+
+var destination = selectWindowsFolder(
+    "Selecciona la carpeta de destino JPG"
+);
+
+if (!destination) exit();
+
+try {
+    createLog();
+} catch (logError) {
+    alert("No se pudo iniciar el archivo LOG:\n\n" + getErrorDetails(logError));
+    exit();
+}
+
+writeLog("CARPETA ORIGEN: " + source.fsName);
+writeLog("CARPETA DESTINO: " + destination.fsName);
+writeLog("CARPETA LOG: " + logFolder.fsName);
+writeLog("Configuracion: resolucion=" + CONFIG.resolucion +
+    ", niveles=" + CONFIG.nivelesSubcarpetas +
+    ", paginasIndividuales=" + CONFIG.paginasIndividuales +
+    ", pliegos=" + CONFIG.pliegos +
+    ", reemplazarExistentes=" + CONFIG.reemplazarExistentes);
+
+
+// ==========================================================
+// 6. VALIDACION Y BUSQUEDA DE DOCUMENTOS
+// ==========================================================
+
+if (CONFIG.nivelesSubcarpetas < -1 ||
+    CONFIG.nivelesSubcarpetas !== Math.floor(CONFIG.nivelesSubcarpetas)) {
+    var depthError = new Error("El nivel de busqueda no es valido.");
+    writeError("CONFIGURACION DE PROFUNDIDAD", depthError);
+    alert(depthError.message + "\n\nLOG:\n" + (logFile ? logFile.fsName : "No disponible"));
+    exit();
+}
+
+if (CONFIG.resolucion < 9 || CONFIG.resolucion > 2400) {
+    var dpiError = new Error("La resolucion debe estar entre 9 y 2400 DPI.");
+    writeError("CONFIGURACION DE RESOLUCION", dpiError);
+    alert(dpiError.message + "\n\nLOG:\n" + (logFile ? logFile.fsName : "No disponible"));
+    exit();
+}
+
+var files = [];
+
+try {
+    findIndd(source, 0, CONFIG.nivelesSubcarpetas, files);
+} catch (searchError) {
+    writeError("ERROR DURANTE LA BUSQUEDA", searchError);
+    alert("Error durante la busqueda:\n\n" + getErrorDetails(searchError) +
+        "\n\nLOG:\n" + logFile.fsName);
+    exit();
+}
+
+files.sort(function (a, b) {
+    var x = a.fsName.toLowerCase();
+    var y = b.fsName.toLowerCase();
+    return x < y ? -1 : (x > y ? 1 : 0);
+});
+
+writeLog("DOCUMENTOS ENCONTRADOS: " + files.length);
+
+if (files.length === 0) {
+    writeLog("No se encontraron archivos INDD.");
+    alert("NO SE ENCONTRARON ARCHIVOS INDD.\n\nLOG:\n" + logFile.fsName);
+    exit();
+}
+
+
+// ==========================================================
+// 7. VARIABLES DE CONTROL Y PREFERENCIAS
+// ==========================================================
+
+var completed = 0;
+var exportedPages = 0;
+var skippedPages = 0;
+var failedPages = 0;
+var failedDocuments = 0;
+var totalBytes = 0;
+var errors = [];
+
+var oldInteraction = app.scriptPreferences.userInteractionLevel;
+var oldPreferences = app.jpegExportPreferences.properties;
+
+
+// ==========================================================
+// 8. PROCESAMIENTO DE DOCUMENTOS
+// ==========================================================
+
+try {
+
+    app.scriptPreferences.userInteractionLevel =
+        UserInteractionLevels.NEVER_INTERACT;
+
+    app.jpegExportPreferences.jpegQuality = CONFIG.calidad;
+    app.jpegExportPreferences.exportResolution = CONFIG.resolucion;
+    app.jpegExportPreferences.antiAlias = CONFIG.antialias;
+    app.jpegExportPreferences.exportingSpread = CONFIG.pliegos;
+    app.jpegExportPreferences.jpegExportRange = ExportRangeOrAllPages.EXPORT_RANGE;
+
+    writeLog("========================================");
+    writeLog("INICIO DEL PROCESAMIENTO JPG");
+    writeLog("========================================");
+
+    for (var i = 0; i < files.length; i++) {
+
+        var doc = null;
+        var pageErrors = 0;
+        var documentPagesBefore = exportedPages;
+        var documentName = files[i].name;
+        var startTime = new Date().getTime();
+
+        writeLog("");
+        writeLog("----------------------------------------");
+        writeLog("DOCUMENTO " + (i + 1) + " DE " + files.length);
+        writeLog("INDD: " + files[i].fsName);
+
+        try {
+
+            writeLog("Abriendo documento...");
+            doc = app.open(files[i]);
+
+            var name = safeName(files[i].name.replace(/\.indd$/i, ""));
+            writeLog("Paginas detectadas: " + doc.pages.length);
+
+            for (var p = 0; p < doc.pages.length; p++) {
+
+                try {
+
+                    var page = doc.pages[p];
+                    var pageName = CONFIG.paginasIndividuales ? pad(p + 1) : "COMPLETO";
+                    var outputFile = File(
+                        destination.fsName + "/" + name + "_" + pageName + ".jpg"
+                    );
+
+                    app.jpegExportPreferences.pageString =
+                        CONFIG.paginasIndividuales ? page.name : "";
+
+                    if (outputFile.exists) {
+                        if (CONFIG.reemplazarExistentes) {
+                            if (!outputFile.remove()) {
+                                throw new Error("No se pudo reemplazar el JPG existente.");
+                            }
+                        } else {
+                            skippedPages++;
+                            writeLog("OMITIDO: ya existe " + outputFile.fsName);
+                            if (!CONFIG.paginasIndividuales) break;
+                            continue;
+                        }
+                    }
+
+                    doc.exportFile(ExportFormat.JPG, outputFile, false);
+
+                    if (!outputFile.exists || outputFile.length <= 0) {
+                        throw new Error("El JPG no se genero correctamente o esta vacio.");
+                    }
+
+                    exportedPages++;
+                    totalBytes += outputFile.length;
+                    writeLog("JPG EXPORTADO: " + outputFile.fsName);
+                    writeLog("TAMAÑO: " + formatMB(outputFile.length));
+
+                    if (!CONFIG.paginasIndividuales) break;
+
+                } catch (pageError) {
+
+                    pageErrors++;
+                    failedPages++;
+                    errors.push(files[i].fsName + " - Pagina " + (p + 1) + ": " + getErrorDetails(pageError));
+                    writeError("FALLO EN " + documentName + " - PAGINA " + (p + 1), pageError);
+
+                }
+            }
+
+            if (pageErrors === 0) {
+                completed++;
+                writeLog("RESULTADO DEL DOCUMENTO: COMPLETADO");
+            } else {
+                failedDocuments++;
+                writeLog("RESULTADO DEL DOCUMENTO: CON INCIDENCIAS (" + pageErrors + ")");
+            }
+
+            writeLog("TIEMPO DEL DOCUMENTO: " +
+                ((new Date().getTime() - startTime) / 1000).toFixed(1) + " segundos");
+
+        } catch (docError) {
+
+            failedDocuments++;
+            errors.push(files[i].fsName + ": " + getErrorDetails(docError));
+            writeError("FALLO AL PROCESAR DOCUMENTO " + documentName, docError);
+
+        } finally {
+
+            if (doc && doc.isValid) {
+                try {
+                    doc.close(CONFIG.cerrarSinGuardar ? SaveOptions.NO : SaveOptions.YES);
+                    writeLog("Documento cerrado.");
+                } catch (closeError) {
+                    failedDocuments++;
+                    errors.push("Error al cerrar " + documentName + ": " + getErrorDetails(closeError));
+                    writeError("ERROR AL CERRAR " + documentName, closeError);
+                }
+            }
+        }
+    }
+
+} catch (generalError) {
+
+    writeError("ERROR GENERAL DEL PROCESO", generalError);
+    errors.push("ERROR GENERAL: " + getErrorDetails(generalError));
+
+} finally {
+
+    try {
+        app.jpegExportPreferences.properties = oldPreferences;
+        writeLog("Preferencias JPG originales restauradas.");
+    } catch (restoreError) {
+        writeError("ERROR AL RESTAURAR PREFERENCIAS JPG", restoreError);
+    }
+
+    app.scriptPreferences.userInteractionLevel = oldInteraction;
+}
+
+
+// ==========================================================
+// 9. INFORME FINAL
+// ==========================================================
+
+var nivelesTexto = CONFIG.nivelesSubcarpetas === -1
+    ? "Todos los niveles"
+    : CONFIG.nivelesSubcarpetas;
+
+var averageSize = exportedPages > 0 ? totalBytes / exportedPages : 0;
+
+var report =
+    "PROCESO FINALIZADO\n\n" +
+    "Documentos encontrados: " + files.length + "\n" +
+    "Documentos completados: " + completed + "\n" +
+    "Documentos con incidencias: " + failedDocuments + "\n" +
+    "JPG exportados: " + exportedPages + "\n" +
+    "Paginas omitidas: " + skippedPages + "\n" +
+    "Paginas fallidas: " + failedPages + "\n\n" +
+    "CONFIGURACION UTILIZADA\n\n" +
+    "Formato: JPG\n" +
+    "Resolucion: " + CONFIG.resolucion + " DPI\n" +
+    "Calidad: MAXIMUM\n" +
+    "Niveles de busqueda: " + nivelesTexto + "\n" +
+    "Paginas individuales: " + CONFIG.paginasIndividuales + "\n" +
+    "Pliegos: " + CONFIG.pliegos + "\n\n" +
+    "TAMAÑO TOTAL: " + formatMB(totalBytes) + "\n" +
+    "PROMEDIO POR JPG: " + formatMB(averageSize) + "\n\n" +
+    "CARPETA DE DESTINO:\n" + destination.fsName + "\n\n" +
+    "CARPETA LOG:\n" + logFolder.fsName;
+
+if (errors.length > 0) {
+    report += "\n\nDETALLE DE INCIDENCIAS:\n\n" + errors.join("\n\n");
+}
+
+writeLog("");
+writeLog("========================================");
+writeLog("RESUMEN FINAL");
+writeLog("========================================");
+writeLog("Documentos encontrados: " + files.length);
+writeLog("Documentos completados: " + completed);
+writeLog("Documentos con incidencias: " + failedDocuments);
+writeLog("JPG exportados: " + exportedPages);
+writeLog("Paginas omitidas: " + skippedPages);
+writeLog("Paginas fallidas: " + failedPages);
+writeLog("Tamaño total: " + formatMB(totalBytes));
+writeLog("Promedio por JPG: " + formatMB(averageSize));
+writeLog("Finalizacion: " + getDateTime());
+writeLog("LOG: " + (logFile ? logFile.fsName : "No disponible"));
+
+if (CONFIG.mostrarInforme) {
+    alert(report + "\n\nARCHIVO LOG:\n" + (logFile ? logFile.fsName : "No disponible"));
+}
