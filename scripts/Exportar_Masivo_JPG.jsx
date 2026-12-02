@@ -44,6 +44,12 @@ var CONFIG = {
     // false = Desactiva suavizado
     antialias: true,
 
+    // USAR SANGRADO DEL DOCUMENTO
+    // true  = Amplia el JPG usando los valores de sangrado
+    //         definidos en las preferencias del documento INDD.
+    // false = Exporta al limite de la pagina, sin sangrado.
+    usarSangradoDocumento: true,
+
     // EXPORTAR PLIEGOS
     // false = Paginas individuales
     // true  = Paginas enfrentadas
@@ -134,6 +140,7 @@ function createLog() {
     logFile.writeln("Inicio: " + getDateTime());
     logFile.writeln("Resolucion: " + CONFIG.resolucion + " DPI");
     logFile.writeln("Calidad: " + String(CONFIG.calidad));
+    logFile.writeln("Usar sangrado del documento: " + CONFIG.usarSangradoDocumento);
     logFile.writeln("Niveles de busqueda: " + CONFIG.nivelesSubcarpetas);
     logFile.writeln("");
     logFile.close();
@@ -339,6 +346,7 @@ writeLog("Configuracion: resolucion=" + CONFIG.resolucion +
     ", niveles=" + CONFIG.nivelesSubcarpetas +
     ", paginasIndividuales=" + CONFIG.paginasIndividuales +
     ", pliegos=" + CONFIG.pliegos +
+    ", usarSangradoDocumento=" + CONFIG.usarSangradoDocumento +
     ", reemplazarExistentes=" + CONFIG.reemplazarExistentes);
 
 
@@ -415,6 +423,11 @@ try {
     app.jpegExportPreferences.jpegQuality = CONFIG.calidad;
     app.jpegExportPreferences.exportResolution = CONFIG.resolucion;
     app.jpegExportPreferences.antiAlias = CONFIG.antialias;
+
+    // Aplicar los valores de sangrado definidos en cada documento INDD.
+    app.jpegExportPreferences.useDocumentBleeds =
+        CONFIG.usarSangradoDocumento;
+
     app.jpegExportPreferences.exportingSpread = CONFIG.pliegos;
     app.jpegExportPreferences.jpegExportRange = ExportRangeOrAllPages.EXPORT_RANGE;
 
@@ -566,7 +579,8 @@ var report =
     "Calidad: MAXIMUM\n" +
     "Niveles de busqueda: " + nivelesTexto + "\n" +
     "Paginas individuales: " + CONFIG.paginasIndividuales + "\n" +
-    "Pliegos: " + CONFIG.pliegos + "\n\n" +
+    "Pliegos: " + CONFIG.pliegos + "\n" +
+    "Usar sangrado del documento: " + CONFIG.usarSangradoDocumento + "\n\n" +
     "TAMAÑO TOTAL: " + formatMB(totalBytes) + "\n" +
     "PROMEDIO POR JPG: " + formatMB(averageSize) + "\n\n" +
     "CARPETA DE DESTINO:\n" + destination.fsName + "\n\n" +
