@@ -232,15 +232,23 @@ function runDocumentPreflight(doc) {
                     var finding = findings[j];
                     var detail = "";
 
-                    if (finding.errorName) detail += finding.errorName;
-                    if (finding.pageNumber) detail += " | Pagina: " + finding.pageNumber;
-                    if (finding.errorInfo) detail += " | " + finding.errorInfo;
+                    // InDesign puede exponer cada hallazgo como objeto o como array ordenado.
+                    var errorName = finding.errorName || finding[1];
+                    var pageNumber = finding.pageNumber || finding[2];
+                    var errorInfo = finding.errorInfo || finding[3];
+                    var errorDetail = finding.errorDetail || finding[4];
 
-                    if (finding.errorDetail && finding.errorDetail.length) {
-                        for (var k = 0; k < finding.errorDetail.length; k++) {
-                            var item = finding.errorDetail[k];
-                            if (item.label) detail += " | " + item.label;
-                            if (item.description) detail += ": " + item.description;
+                    if (errorName) detail += errorName;
+                    if (pageNumber) detail += " | Pagina: " + pageNumber;
+                    if (errorInfo) detail += " | " + errorInfo;
+
+                    if (errorDetail && errorDetail.length) {
+                        for (var k = 0; k < errorDetail.length; k++) {
+                            var item = errorDetail[k];
+                            var itemLabel = item.label || item[0];
+                            var itemDescription = item.description || item[1];
+                            if (itemLabel) detail += " | " + itemLabel;
+                            if (itemDescription) detail += ": " + itemDescription;
                         }
                     }
 
