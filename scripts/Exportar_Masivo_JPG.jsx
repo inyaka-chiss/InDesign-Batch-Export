@@ -161,6 +161,116 @@ function writeError(title, error) {
 
 
 // ==========================================================
+// 2.1. COMPROBACION PREFLIGHT DEL DOCUMENTO
+// ==========================================================
+
+function getDocumentPreflightProfile(doc) {
+
+    var profileSetting = doc.preflightOptions.preflightWorkingProfile;
+
+    if (profileSetting && profileSetting.isValid !== undefined && profileSetting.isValid) {
+        return profileSetting;
+    }
+
+    var profileName = String(profileSetting);
+    var profiles = app.preflightProfiles;
+
+    for (var i = 0; i < profiles.length; i++) {
+        var profile = profiles.item(i);
+        if (profile.isValid && profile.name === profileName) return profile;
+    }
+
+    return null;
+}
+
+
+// Ejecuta el perfil que InDesign tiene asignado al documento.
+// Si no puede validar el archivo, la exportacion se bloquea por seguridad.
+
+function runDocumentPreflight(doc) {
+
+    var process = null;
+    var result = {
+        passed: false,
+        profileName: "No disponible",
+        details: []
+    };
+
+    try {
+
+        var profile = getDocumentPreflightProfile(doc);
+
+        if (!profile || !profile.isValid) {
+            result.details.push("No se pudo identificar el perfil Preflight asignado al documento.");
+            return result;
+        }
+
+        result.profileName = profile.name;
+        writeLog("PREFLIGHT: ejecutando perfil \"" + result.profileName + "\".");
+
+        process = app.preflightProcesses.add(doc, profile);
+
+        if (!process.waitForProcess()) {
+            result.details.push("La comprobacion Preflight no finalizo correctamente.");
+            return result;
+        }
+
+        var processResults = String(process.processResults);
+
+        if (processResults.toLowerCase() === "none") {
+            result.passed = true;
+            return result;
+        }
+
+        // aggregatedResults: [nombreDocumento, nombrePerfil, resultados].
+        try {
+            var aggregated = process.aggregatedResults;
+            var findings = aggregated && aggregated.length > 2 ? aggregated[2] : null;
+
+            if (findings && findings.length > 0) {
+                for (var j = 0; j < findings.length; j++) {
+                    var finding = findings[j];
+                    var detail = "";
+
+                    if (finding.errorName) detail += finding.errorName;
+                    if (finding.pageNumber) detail += " | Pagina: " + finding.pageNumber;
+                    if (finding.errorInfo) detail += " | " + finding.errorInfo;
+
+                    if (finding.errorDetail && finding.errorDetail.length) {
+                        for (var k = 0; k < finding.errorDetail.length; k++) {
+                            var item = finding.errorDetail[k];
+                            if (item.label) detail += " | " + item.label;
+                            if (item.description) detail += ": " + item.description;
+                        }
+                    }
+
+                    result.details.push(detail || String(finding));
+                }
+            }
+        } catch (detailsError) {
+            result.details.push("No se pudieron leer los detalles: " + getErrorDetails(detailsError));
+        }
+
+        if (result.details.length === 0) result.details.push(processResults);
+        return result;
+
+    } catch (preflightError) {
+        result.details.push("Error al ejecutar Preflight: " + getErrorDetails(preflightError));
+        return result;
+
+    } finally {
+        if (process && process.isValid) {
+            try {
+                process.remove();
+            } catch (removeError) {
+                writeLog("AVISO: no se pudo liberar el proceso Preflight: " + getErrorDetails(removeError));
+            }
+        }
+    }
+}
+
+
+// ==========================================================
 // 3. SELECTOR DE CARPETAS DE WINDOWS
 // ==========================================================
 
@@ -404,6 +514,8 @@ var exportedPages = 0;
 var skippedPages = 0;
 var failedPages = 0;
 var failedDocuments = 0;
+var preflightCheckedDocuments = 0;
+var preflightBlockedDocuments = 0;
 var totalBytes = 0;
 var errors = [];
 
@@ -438,6 +550,7 @@ try {
     for (var i = 0; i < files.length; i++) {
 
         var doc = null;
+        var keepDocumentOpen = false;
         var pageErrors = 0;
         var documentPagesBefore = exportedPages;
         var documentName = files[i].name;
@@ -455,6 +568,31 @@ try {
 
             var name = safeName(files[i].name.replace(/\.indd$/i, ""));
             writeLog("Paginas detectadas: " + doc.pages.length);
+
+            // Comprobacion preliminar usando el perfil Preflight de InDesign.
+            preflightCheckedDocuments++;
+            var preflightResult = runDocumentPreflight(doc);
+
+            writeLog("PREFLIGHT PERFIL: " + preflightResult.profileName);
+
+            if (!preflightResult.passed) {
+                keepDocumentOpen = true;
+                preflightBlockedDocuments++;
+                failedDocuments++;
+
+                writeLog("PREFLIGHT: DOCUMENTO BLOQUEADO. No se exportaran JPG.");
+                writeLog("ACCION: documento dejado abierto para correccion y exportacion manual.");
+
+                for (var pf = 0; pf < preflightResult.details.length; pf++) {
+                    var preflightMessage = preflightResult.details[pf];
+                    errors.push(files[i].fsName + " - PREFLIGHT: " + preflightMessage);
+                    writeLog("PREFLIGHT ERROR: " + preflightMessage);
+                }
+
+                continue;
+            }
+
+            writeLog("PREFLIGHT: sin errores. Se inicia la exportacion JPG.");
 
             for (var p = 0; p < doc.pages.length; p++) {
 
@@ -524,7 +662,7 @@ try {
 
         } finally {
 
-            if (doc && doc.isValid) {
+            if (doc && doc.isValid && !keepDocumentOpen) {
                 try {
                     doc.close(CONFIG.cerrarSinGuardar ? SaveOptions.NO : SaveOptions.YES);
                     writeLog("Documento cerrado.");
@@ -533,6 +671,8 @@ try {
                     errors.push("Error al cerrar " + documentName + ": " + getErrorDetails(closeError));
                     writeError("ERROR AL CERRAR " + documentName, closeError);
                 }
+            } else if (doc && doc.isValid && keepDocumentOpen) {
+                writeLog("Documento permanece abierto para correccion manual.");
             }
         }
     }
@@ -570,6 +710,8 @@ var report =
     "Documentos encontrados: " + files.length + "\n" +
     "Documentos completados: " + completed + "\n" +
     "Documentos con incidencias: " + failedDocuments + "\n" +
+    "Documentos comprobados con Preflight: " + preflightCheckedDocuments + "\n" +
+    "Documentos bloqueados por Preflight: " + preflightBlockedDocuments + "\n" +
     "JPG exportados: " + exportedPages + "\n" +
     "Paginas omitidas: " + skippedPages + "\n" +
     "Paginas fallidas: " + failedPages + "\n\n" +
@@ -597,6 +739,8 @@ writeLog("========================================");
 writeLog("Documentos encontrados: " + files.length);
 writeLog("Documentos completados: " + completed);
 writeLog("Documentos con incidencias: " + failedDocuments);
+writeLog("Documentos comprobados con Preflight: " + preflightCheckedDocuments);
+writeLog("Documentos bloqueados por Preflight: " + preflightBlockedDocuments);
 writeLog("JPG exportados: " + exportedPages);
 writeLog("Paginas omitidas: " + skippedPages);
 writeLog("Paginas fallidas: " + failedPages);
