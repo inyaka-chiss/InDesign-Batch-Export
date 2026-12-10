@@ -16,7 +16,9 @@ Scripts de Adobe InDesign para exportar por lotes documentos `.indd` a JPG o PDF
 - Búsqueda de documentos en la carpeta elegida y sus subcarpetas, con profundidad configurable.
 - Todos los JPG se guardan directamente en la carpeta de destino seleccionada.
 - Verificación básica del archivo exportado.
-- LOG detallado con documentos, páginas, tamaños e incidencias.
+- Comprobación preliminar con el perfil Preflight asignado al documento en InDesign.
+- Si Preflight detecta errores o no puede completar la comprobación, omite ese documento y lo deja abierto para corregirlo y exportarlo manualmente.
+- LOG detallado con documentos, páginas, tamaños, resultados de Preflight e incidencias.
 
 ### Exportador PDF
 - Un único PDF con todas las páginas de cada documento INDD.
@@ -66,6 +68,8 @@ Las opciones se encuentran al inicio de cada archivo, dentro del objeto `CONFIG`
 - `paginasIndividuales`: `true` para un JPG por página; `false` para exportar el documento como una imagen.
 - `pliegos`: controla la exportación como pliegos.
 - `reemplazarExistentes`: decide si reemplaza archivos que ya existen.
+
+La comprobación Preflight utiliza el perfil que InDesign tiene asignado al documento. Puedes configurar los perfiles y las opciones desde **Ventana > Salida > Preflight > Opciones de Preflight**. Los documentos con errores, o cuya comprobación no pueda completarse, quedan abiertos para revisión manual; los demás continúan con la exportación automática.
 
 ### PDF
 
