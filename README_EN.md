@@ -16,7 +16,9 @@ Adobe InDesign ExtendScript tools for batch-exporting `.indd` documents to JPG o
 - Configurable recursive search depth.
 - All JPG files are placed directly in the selected destination folder.
 - Basic output-file verification.
-- Detailed log with documents, pages, file sizes, and errors.
+- Preliminary check using the Preflight profile assigned to each document in InDesign.
+- If Preflight finds errors or the check cannot be completed, that document is skipped and left open for manual correction and export.
+- Detailed log with documents, pages, file sizes, Preflight results, and errors.
 
 ### PDF exporter
 - One PDF containing all pages of each INDD document.
@@ -66,6 +68,8 @@ Options are at the beginning of each script in the `CONFIG` object.
 - `paginasIndividuales`: `true` for one JPG per page; `false` for a document image.
 - `pliegos`: controls spread export.
 - `reemplazarExistentes`: whether existing output files are replaced.
+
+Preflight uses the profile assigned to the document in InDesign. Configure profiles and options in **Window > Output > Preflight > Preflight Options**. Documents with errors, or documents whose check cannot be completed, are left open for manual review; other documents continue through automatic export.
 
 ### PDF
 
