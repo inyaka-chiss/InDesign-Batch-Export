@@ -71,7 +71,11 @@ var CONFIG = {
     generarLog: true,
 
     // MOSTRAR INFORME FINAL
-    mostrarInforme: true
+    mostrarInforme: true,
+
+    // PAUSAR CADA CANTIDAD DE DOCUMENTOS PROCESADOS
+    // Se pregunta si se desea continuar o detener el proceso.
+    maxArchivosPorLote: 10
 
 };
 
@@ -118,6 +122,49 @@ function getErrorDetails(e) {
 
 function formatMB(bytes) {
     return (bytes / 1048576).toFixed(2) + " MB";
+}
+
+function askContinue(processed, remaining) {
+
+    var previousLevel = app.scriptPreferences.userInteractionLevel;
+    app.scriptPreferences.userInteractionLevel = UserInteractionLevels.INTERACT_WITH_ALL;
+
+    try {
+        var dialog = new Window("dialog", "Exportacion JPG");
+        dialog.orientation = "column";
+        dialog.alignChildren = ["fill", "top"];
+
+        dialog.add("statictext", undefined,
+            "Se procesaron " + processed + " documentos.");
+
+        dialog.add("statictext", undefined,
+            "Quedan " + remaining + " documentos pendientes.");
+
+        dialog.add("statictext", undefined,
+            "¿Deseas continuar con el siguiente grupo de archivos?");
+
+        var buttons = dialog.add("group");
+        buttons.alignment = "center";
+
+        var continueButton = buttons.add("button", undefined, "Continuar", {name: "ok"});
+        var stopButton = buttons.add("button", undefined, "Detener", {name: "cancel"});
+
+        var answer = false;
+        continueButton.onClick = function () {
+            answer = true;
+            dialog.close();
+        };
+        stopButton.onClick = function () {
+            answer = false;
+            dialog.close();
+        };
+
+        dialog.show();
+        return answer;
+
+    } finally {
+        app.scriptPreferences.userInteractionLevel = previousLevel;
+    }
 }
 
 function createLog() {
@@ -555,6 +602,9 @@ try {
     writeLog("INICIO DEL PROCESAMIENTO JPG");
     writeLog("========================================");
 
+    var processedInBatch = 0;
+    var stoppedByUser = false;
+
     for (var i = 0; i < files.length; i++) {
 
         var doc = null;
@@ -645,6 +695,7 @@ try {
 
                     pageErrors++;
                     failedPages++;
+                    keepDocumentOpen = true;
                     errors.push(files[i].fsName + " - Pagina " + (p + 1) + ": " + getErrorDetails(pageError));
                     writeError("FALLO EN " + documentName + " - PAGINA " + (p + 1), pageError);
 
@@ -664,6 +715,7 @@ try {
 
         } catch (docError) {
 
+            if (doc && doc.isValid) keepDocumentOpen = true;
             failedDocuments++;
             errors.push(files[i].fsName + ": " + getErrorDetails(docError));
             writeError("FALLO AL PROCESAR DOCUMENTO " + documentName, docError);
@@ -680,7 +732,25 @@ try {
                     writeError("ERROR AL CERRAR " + documentName, closeError);
                 }
             } else if (doc && doc.isValid && keepDocumentOpen) {
-                writeLog("Documento permanece abierto para correccion manual.");
+                writeLog("Documento permanece abierto por incidencias para correccion manual.");
+            }
+        }
+
+        // Cada documento se procesa individualmente. Los correctos se cierran
+        // en el finally; los que presentan errores permanecen abiertos.
+        processedInBatch++;
+
+        if (processedInBatch >= CONFIG.maxArchivosPorLote && (i + 1) < files.length) {
+            var remainingFiles = files.length - (i + 1);
+            writeLog("PAUSA: se procesaron " + processedInBatch + " documentos del lote.");
+
+            if (askContinue(processedInBatch, remainingFiles)) {
+                writeLog("El usuario eligio CONTINUAR.");
+                processedInBatch = 0;
+            } else {
+                writeLog("El usuario eligio DETENER el proceso.");
+                stoppedByUser = true;
+                break;
             }
         }
     }
@@ -716,6 +786,7 @@ var averageSize = exportedPages > 0 ? totalBytes / exportedPages : 0;
 var report =
     "PROCESO FINALIZADO\n\n" +
     "Documentos encontrados: " + files.length + "\n" +
+    "Proceso detenido por el usuario: " + stoppedByUser + "\n" +
     "Documentos completados: " + completed + "\n" +
     "Documentos con incidencias: " + failedDocuments + "\n" +
     "Documentos comprobados con Preflight: " + preflightCheckedDocuments + "\n" +
@@ -745,6 +816,7 @@ writeLog("========================================");
 writeLog("RESUMEN FINAL");
 writeLog("========================================");
 writeLog("Documentos encontrados: " + files.length);
+writeLog("Proceso detenido por el usuario: " + stoppedByUser);
 writeLog("Documentos completados: " + completed);
 writeLog("Documentos con incidencias: " + failedDocuments);
 writeLog("Documentos comprobados con Preflight: " + preflightCheckedDocuments);
