@@ -231,8 +231,10 @@ function getDocumentPreflightProfile(doc) {
     var docOptions = doc.preflightOptions;
     var appOptions = app.preflightOptions;
 
-    // Si el documento tiene Preflight desactivado, no se debe bloquear.
-    if (docOptions.preflightOff === true) {
+    // InDesign permite desactivar Preflight por documento o globalmente.
+    // Si cualquiera de los dos interruptores está apagado, no se ejecuta
+    // ninguna comprobación Preflight para este documento.
+    if (docOptions.preflightOff === true || appOptions.preflightOff === true) {
         return {
             disabled: true,
             profile: null
