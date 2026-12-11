@@ -208,215 +208,6 @@ function writeError(title, error) {
 
 
 // ==========================================================
-// 2.1. COMPROBACION PREFLIGHT DEL DOCUMENTO
-// ==========================================================
-
-function getPreflightProfileByName(profileName) {
-
-    if (!profileName) return null;
-
-    var profiles = app.preflightProfiles;
-
-    for (var i = 0; i < profiles.length; i++) {
-        var profile = profiles.item(i);
-        if (profile.isValid && profile.name === profileName) return profile;
-    }
-
-    return null;
-}
-
-
-function getDocumentPreflightProfile(doc) {
-
-    var docOptions = doc.preflightOptions;
-    var appOptions = app.preflightOptions;
-
-    // InDesign permite desactivar Preflight por documento o globalmente.
-    // Si cualquiera de los dos interruptores está apagado, no se ejecuta
-    // ninguna comprobación Preflight para este documento.
-    if (docOptions.preflightOff === true || appOptions.preflightOff === true) {
-        return {
-            disabled: true,
-            profile: null
-        };
-    }
-
-    var profileSetting = docOptions.preflightWorkingProfile;
-    var profile = null;
-    var profileName = "";
-
-    // Si InDesign devuelve directamente el objeto PreflightProfile.
-    try {
-        if (profileSetting && profileSetting.isValid === true) {
-            profile = profileSetting;
-        }
-    } catch (profileObjectError) {}
-
-    // Si devuelve el nombre del perfil, buscarlo en los perfiles disponibles.
-    if (!profile && typeof profileSetting === "string") {
-        profileName = profileSetting.replace(/^\\s+|\\s+$/g, "");
-        profile = getPreflightProfileByName(profileName);
-    }
-
-    // Respetar la política de perfil de trabajo de InDesign.
-    // Cuando la política es USE_WORKING_PROFILE, tomar el perfil global
-    // seleccionado en las preferencias de Preflight de la aplicación.
-    try {
-        var policy = String(docOptions.preflightProfilePolicy);
-        if (policy.indexOf("USE_WORKING_PROFILE") >= 0) {
-            var appProfileSetting = appOptions.preflightWorkingProfile;
-
-            if (appProfileSetting && appProfileSetting.isValid === true) {
-                profile = appProfileSetting;
-            } else if (typeof appProfileSetting === "string") {
-                profile = getPreflightProfileByName(
-                    appProfileSetting.replace(/^\\s+|\\s+$/g, "")
-                );
-            }
-        }
-    } catch (policyError) {
-        writeLog("AVISO: no se pudo leer la politica de perfil: " + getErrorDetails(policyError));
-    }
-
-    // Último recurso: usar el perfil de trabajo global de InDesign.
-    if (!profile) {
-        var globalSetting = appOptions.preflightWorkingProfile;
-
-        try {
-            if (globalSetting && globalSetting.isValid === true) {
-                profile = globalSetting;
-            } else if (typeof globalSetting === "string") {
-                profile = getPreflightProfileByName(
-                    globalSetting.replace(/^\\s+|\\s+$/g, "")
-                );
-            }
-        } catch (globalProfileError) {}
-    }
-
-    if (!profile || !profile.isValid) return null;
-
-    return {
-        disabled: false,
-        profile: profile
-    };
-}
-
-
-// Ejecuta el perfil configurado en las opciones de Preflight de InDesign.
-// Solo bloquea cuando el proceso devuelve hallazgos reales.
-// Las advertencias o mensajes no se consideran errores por sí solos.
-
-function runDocumentPreflight(doc) {
-
-    var process = null;
-    var result = {
-        passed: false,
-        profileName: "No disponible",
-        details: []
-    };
-
-    try {
-
-        var profileSelection = getDocumentPreflightProfile(doc);
-
-        if (profileSelection && profileSelection.disabled) {
-            result.passed = true;
-            result.profileName = "Preflight desactivado en el documento";
-            writeLog("PREFLIGHT: desactivado en las opciones del documento; se continúa sin bloquear.");
-            return result;
-        }
-
-        if (!profileSelection || !profileSelection.profile) {
-            result.details.push("No se pudo identificar el perfil Preflight configurado en InDesign (documento o preferencias de la aplicación).");
-            return result;
-        }
-
-        var profile = profileSelection.profile;
-        result.profileName = profile.name;
-        writeLog("PREFLIGHT: ejecutando perfil configurado \"" + result.profileName + "\".");
-
-        process = app.preflightProcesses.add(doc, profile);
-
-        if (process.waitForProcess() !== true) {
-            result.details.push("La comprobacion Preflight no finalizo correctamente.");
-            return result;
-        }
-
-        // InDesign devuelve processResults como texto. Limpiar espacios y
-        // saltos de línea antes de comparar para evitar falsos positivos.
-        var processResults = String(process.processResults)
-            .replace(/^\\s+|\\s+$/g, "");
-
-        writeLog("PREFLIGHT RESULTADO BRUTO: " + processResults);
-
-        var aggregated = process.aggregatedResults;
-        var findings = aggregated && aggregated.length > 2 ? aggregated[2] : null;
-        var findingCount = findings && findings.length ? findings.length : 0;
-
-        // "None" o una lista agregada existente y vacía significa que no hay hallazgos.
-        if (processResults.toLowerCase() === "none" ||
-            (findings !== null && findings.length === 0)) {
-            result.passed = true;
-            writeLog("PREFLIGHT: sin hallazgos. Se permite exportar.");
-            return result;
-        }
-
-        // Si InDesign informa un resultado distinto de "None" pero no entrega
-        // la lista agregada, no se debe asumir que el documento está correcto.
-        if (findings === null) {
-            result.details.push("Preflight devolvio un resultado sin lista de hallazgos: " + processResults);
-            return result;
-        }
-
-        for (var j = 0; j < findings.length; j++) {
-            var finding = findings[j];
-            var detail = "";
-
-            var errorName = finding.errorName || finding[1];
-            var pageNumber = finding.pageNumber || finding[2];
-            var errorInfo = finding.errorInfo || finding[3];
-            var errorDetail = finding.errorDetail || finding[4];
-
-            if (errorName) detail += errorName;
-            if (pageNumber) detail += " | Pagina: " + pageNumber;
-            if (errorInfo) detail += " | " + errorInfo;
-
-            if (errorDetail && errorDetail.length) {
-                for (var k = 0; k < errorDetail.length; k++) {
-                    var item = errorDetail[k];
-                    var itemLabel = item.label || item[0];
-                    var itemDescription = item.description || item[1];
-                    if (itemLabel) detail += " | " + itemLabel;
-                    if (itemDescription) detail += ": " + itemDescription;
-                }
-            }
-
-            result.details.push(detail || String(finding));
-        }
-
-        if (result.details.length === 0) {
-            result.details.push(processResults || "Preflight devolvio hallazgos sin descripcion.");
-        }
-
-        return result;
-
-    } catch (preflightError) {
-        result.details.push("Error al ejecutar Preflight: " + getErrorDetails(preflightError));
-        return result;
-
-    } finally {
-        if (process && process.isValid) {
-            try {
-                process.remove();
-            } catch (removeError) {
-                writeLog("AVISO: no se pudo liberar el proceso Preflight: " + getErrorDetails(removeError));
-            }
-        }
-    }
-}
-
-
-// ==========================================================
 // 3. SELECTOR DE CARPETAS DE WINDOWS
 // ==========================================================
 
@@ -660,8 +451,6 @@ var exportedPages = 0;
 var skippedPages = 0;
 var failedPages = 0;
 var failedDocuments = 0;
-var preflightCheckedDocuments = 0;
-var preflightBlockedDocuments = 0;
 var totalBytes = 0;
 var errors = [];
 
@@ -718,30 +507,7 @@ try {
             var name = safeName(files[i].name.replace(/\.indd$/i, ""));
             writeLog("Paginas detectadas: " + doc.pages.length);
 
-            // Comprobacion preliminar usando el perfil Preflight de InDesign.
-            preflightCheckedDocuments++;
-            var preflightResult = runDocumentPreflight(doc);
-
-            writeLog("PREFLIGHT PERFIL: " + preflightResult.profileName);
-
-            if (!preflightResult.passed) {
-                keepDocumentOpen = true;
-                preflightBlockedDocuments++;
-                failedDocuments++;
-
-                writeLog("PREFLIGHT: DOCUMENTO BLOQUEADO. No se exportaran JPG.");
-                writeLog("ACCION: documento dejado abierto para correccion y exportacion manual.");
-
-                for (var pf = 0; pf < preflightResult.details.length; pf++) {
-                    var preflightMessage = preflightResult.details[pf];
-                    errors.push(files[i].fsName + " - PREFLIGHT: " + preflightMessage);
-                    writeLog("PREFLIGHT ERROR: " + preflightMessage);
-                }
-
-                continue;
-            }
-
-            writeLog("PREFLIGHT: sin errores. Se inicia la exportacion JPG.");
+            writeLog("Se omite Preflight. Exportacion JPG directa.");
 
             for (var p = 0; p < doc.pages.length; p++) {
 
@@ -880,8 +646,6 @@ var report =
     "Proceso detenido por el usuario: " + stoppedByUser + "\n" +
     "Documentos completados: " + completed + "\n" +
     "Documentos con incidencias: " + failedDocuments + "\n" +
-    "Documentos comprobados con Preflight: " + preflightCheckedDocuments + "\n" +
-    "Documentos bloqueados por Preflight: " + preflightBlockedDocuments + "\n" +
     "JPG exportados: " + exportedPages + "\n" +
     "Paginas omitidas: " + skippedPages + "\n" +
     "Paginas fallidas: " + failedPages + "\n\n" +
@@ -910,8 +674,6 @@ writeLog("Documentos encontrados: " + files.length);
 writeLog("Proceso detenido por el usuario: " + stoppedByUser);
 writeLog("Documentos completados: " + completed);
 writeLog("Documentos con incidencias: " + failedDocuments);
-writeLog("Documentos comprobados con Preflight: " + preflightCheckedDocuments);
-writeLog("Documentos bloqueados por Preflight: " + preflightBlockedDocuments);
 writeLog("JPG exportados: " + exportedPages);
 writeLog("Paginas omitidas: " + skippedPages);
 writeLog("Paginas fallidas: " + failedPages);
