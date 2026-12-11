@@ -73,9 +73,6 @@ var CONFIG = {
     // MOSTRAR INFORME FINAL
     mostrarInforme: true,
 
-    // PAUSAR CADA CANTIDAD DE DOCUMENTOS PROCESADOS
-    // Se pregunta si se desea continuar o detener el proceso.
-    maxArchivosPorLote: 10
 
 };
 
@@ -122,49 +119,6 @@ function getErrorDetails(e) {
 
 function formatMB(bytes) {
     return (bytes / 1048576).toFixed(2) + " MB";
-}
-
-function askContinue(processed, remaining) {
-
-    var previousLevel = app.scriptPreferences.userInteractionLevel;
-    app.scriptPreferences.userInteractionLevel = UserInteractionLevels.INTERACT_WITH_ALL;
-
-    try {
-        var dialog = new Window("dialog", "Exportacion JPG");
-        dialog.orientation = "column";
-        dialog.alignChildren = ["fill", "top"];
-
-        dialog.add("statictext", undefined,
-            "Se procesaron " + processed + " documentos.");
-
-        dialog.add("statictext", undefined,
-            "Quedan " + remaining + " documentos pendientes.");
-
-        dialog.add("statictext", undefined,
-            "¿Deseas continuar con el siguiente grupo de archivos?");
-
-        var buttons = dialog.add("group");
-        buttons.alignment = "center";
-
-        var continueButton = buttons.add("button", undefined, "Continuar", {name: "ok"});
-        var stopButton = buttons.add("button", undefined, "Detener", {name: "cancel"});
-
-        var answer = false;
-        continueButton.onClick = function () {
-            answer = true;
-            dialog.close();
-        };
-        stopButton.onClick = function () {
-            answer = false;
-            dialog.close();
-        };
-
-        dialog.show();
-        return answer;
-
-    } finally {
-        app.scriptPreferences.userInteractionLevel = previousLevel;
-    }
 }
 
 function createLog() {
@@ -482,8 +436,6 @@ try {
     writeLog("INICIO DEL PROCESAMIENTO JPG");
     writeLog("========================================");
 
-    var processedInBatch = 0;
-    var stoppedByUser = false;
 
     for (var i = 0; i < files.length; i++) {
 
@@ -593,23 +545,6 @@ try {
             }
         }
 
-        // Cada documento se procesa individualmente. Los correctos se cierran
-        // en el finally; los que presentan errores permanecen abiertos.
-        processedInBatch++;
-
-        if (processedInBatch >= CONFIG.maxArchivosPorLote && (i + 1) < files.length) {
-            var remainingFiles = files.length - (i + 1);
-            writeLog("PAUSA: se procesaron " + processedInBatch + " documentos del lote.");
-
-            if (askContinue(processedInBatch, remainingFiles)) {
-                writeLog("El usuario eligio CONTINUAR.");
-                processedInBatch = 0;
-            } else {
-                writeLog("El usuario eligio DETENER el proceso.");
-                stoppedByUser = true;
-                break;
-            }
-        }
     }
 
 } catch (generalError) {
@@ -643,7 +578,6 @@ var averageSize = exportedPages > 0 ? totalBytes / exportedPages : 0;
 var report =
     "PROCESO FINALIZADO\n\n" +
     "Documentos encontrados: " + files.length + "\n" +
-    "Proceso detenido por el usuario: " + stoppedByUser + "\n" +
     "Documentos completados: " + completed + "\n" +
     "Documentos con incidencias: " + failedDocuments + "\n" +
     "JPG exportados: " + exportedPages + "\n" +
@@ -671,7 +605,6 @@ writeLog("========================================");
 writeLog("RESUMEN FINAL");
 writeLog("========================================");
 writeLog("Documentos encontrados: " + files.length);
-writeLog("Proceso detenido por el usuario: " + stoppedByUser);
 writeLog("Documentos completados: " + completed);
 writeLog("Documentos con incidencias: " + failedDocuments);
 writeLog("JPG exportados: " + exportedPages);
