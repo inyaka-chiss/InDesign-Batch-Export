@@ -211,15 +211,10 @@ function writeError(title, error) {
 // 2.1. COMPROBACION PREFLIGHT DEL DOCUMENTO
 // ==========================================================
 
-function getDocumentPreflightProfile(doc) {
+function getPreflightProfileByName(profileName) {
 
-    var profileSetting = doc.preflightOptions.preflightWorkingProfile;
+    if (!profileName) return null;
 
-    if (profileSetting && profileSetting.isValid !== undefined && profileSetting.isValid) {
-        return profileSetting;
-    }
-
-    var profileName = String(profileSetting);
     var profiles = app.preflightProfiles;
 
     for (var i = 0; i < profiles.length; i++) {
@@ -231,8 +226,83 @@ function getDocumentPreflightProfile(doc) {
 }
 
 
-// Ejecuta el perfil que InDesign tiene asignado al documento.
-// Si no puede validar el archivo, la exportacion se bloquea por seguridad.
+function getDocumentPreflightProfile(doc) {
+
+    var docOptions = doc.preflightOptions;
+    var appOptions = app.preflightOptions;
+
+    // Si el documento tiene Preflight desactivado, no se debe bloquear.
+    if (docOptions.preflightOff === true) {
+        return {
+            disabled: true,
+            profile: null
+        };
+    }
+
+    var profileSetting = docOptions.preflightWorkingProfile;
+    var profile = null;
+    var profileName = "";
+
+    // Si InDesign devuelve directamente el objeto PreflightProfile.
+    try {
+        if (profileSetting && profileSetting.isValid === true) {
+            profile = profileSetting;
+        }
+    } catch (profileObjectError) {}
+
+    // Si devuelve el nombre del perfil, buscarlo en los perfiles disponibles.
+    if (!profile && typeof profileSetting === "string") {
+        profileName = profileSetting.replace(/^\\s+|\\s+$/g, "");
+        profile = getPreflightProfileByName(profileName);
+    }
+
+    // Respetar la política de perfil de trabajo de InDesign.
+    // Cuando la política es USE_WORKING_PROFILE, tomar el perfil global
+    // seleccionado en las preferencias de Preflight de la aplicación.
+    try {
+        var policy = String(docOptions.preflightProfilePolicy);
+        if (policy.indexOf("USE_WORKING_PROFILE") >= 0) {
+            var appProfileSetting = appOptions.preflightWorkingProfile;
+
+            if (appProfileSetting && appProfileSetting.isValid === true) {
+                profile = appProfileSetting;
+            } else if (typeof appProfileSetting === "string") {
+                profile = getPreflightProfileByName(
+                    appProfileSetting.replace(/^\\s+|\\s+$/g, "")
+                );
+            }
+        }
+    } catch (policyError) {
+        writeLog("AVISO: no se pudo leer la politica de perfil: " + getErrorDetails(policyError));
+    }
+
+    // Último recurso: usar el perfil de trabajo global de InDesign.
+    if (!profile) {
+        var globalSetting = appOptions.preflightWorkingProfile;
+
+        try {
+            if (globalSetting && globalSetting.isValid === true) {
+                profile = globalSetting;
+            } else if (typeof globalSetting === "string") {
+                profile = getPreflightProfileByName(
+                    globalSetting.replace(/^\\s+|\\s+$/g, "")
+                );
+            }
+        } catch (globalProfileError) {}
+    }
+
+    if (!profile || !profile.isValid) return null;
+
+    return {
+        disabled: false,
+        profile: profile
+    };
+}
+
+
+// Ejecuta el perfil configurado en las opciones de Preflight de InDesign.
+// Solo bloquea cuando el proceso devuelve hallazgos reales.
+// Las advertencias o mensajes no se consideran errores por sí solos.
 
 function runDocumentPreflight(doc) {
 
@@ -245,68 +315,79 @@ function runDocumentPreflight(doc) {
 
     try {
 
-        var profile = getDocumentPreflightProfile(doc);
+        var profileSelection = getDocumentPreflightProfile(doc);
 
-        if (!profile || !profile.isValid) {
-            result.details.push("No se pudo identificar el perfil Preflight asignado al documento.");
+        if (profileSelection && profileSelection.disabled) {
+            result.passed = true;
+            result.profileName = "Preflight desactivado en el documento";
+            writeLog("PREFLIGHT: desactivado en las opciones del documento; se continúa sin bloquear.");
             return result;
         }
 
+        if (!profileSelection || !profileSelection.profile) {
+            result.details.push("No se pudo identificar el perfil Preflight configurado en InDesign (documento o preferencias de la aplicación).");
+            return result;
+        }
+
+        var profile = profileSelection.profile;
         result.profileName = profile.name;
-        writeLog("PREFLIGHT: ejecutando perfil \"" + result.profileName + "\".");
+        writeLog("PREFLIGHT: ejecutando perfil configurado \"" + result.profileName + "\".");
 
         process = app.preflightProcesses.add(doc, profile);
 
-        if (!process.waitForProcess()) {
+        if (process.waitForProcess() !== true) {
             result.details.push("La comprobacion Preflight no finalizo correctamente.");
             return result;
         }
 
-        var processResults = String(process.processResults);
+        // InDesign devuelve processResults como texto. Limpiar espacios y
+        // saltos de línea antes de comparar para evitar falsos positivos.
+        var processResults = String(process.processResults)
+            .replace(/^\\s+|\\s+$/g, "");
 
-        if (processResults.toLowerCase() === "none") {
+        writeLog("PREFLIGHT RESULTADO BRUTO: " + processResults);
+
+        var aggregated = process.aggregatedResults;
+        var findings = aggregated && aggregated.length > 2 ? aggregated[2] : null;
+        var findingCount = findings && findings.length ? findings.length : 0;
+
+        // "None" o una lista agregada vacía significa que no hay hallazgos.
+        if (processResults.toLowerCase() === "none" || findingCount === 0) {
             result.passed = true;
+            writeLog("PREFLIGHT: sin hallazgos. Se permite exportar.");
             return result;
         }
 
-        // aggregatedResults: [nombreDocumento, nombrePerfil, resultados].
-        try {
-            var aggregated = process.aggregatedResults;
-            var findings = aggregated && aggregated.length > 2 ? aggregated[2] : null;
+        for (var j = 0; j < findings.length; j++) {
+            var finding = findings[j];
+            var detail = "";
 
-            if (findings && findings.length > 0) {
-                for (var j = 0; j < findings.length; j++) {
-                    var finding = findings[j];
-                    var detail = "";
+            var errorName = finding.errorName || finding[1];
+            var pageNumber = finding.pageNumber || finding[2];
+            var errorInfo = finding.errorInfo || finding[3];
+            var errorDetail = finding.errorDetail || finding[4];
 
-                    // InDesign puede exponer cada hallazgo como objeto o como array ordenado.
-                    var errorName = finding.errorName || finding[1];
-                    var pageNumber = finding.pageNumber || finding[2];
-                    var errorInfo = finding.errorInfo || finding[3];
-                    var errorDetail = finding.errorDetail || finding[4];
+            if (errorName) detail += errorName;
+            if (pageNumber) detail += " | Pagina: " + pageNumber;
+            if (errorInfo) detail += " | " + errorInfo;
 
-                    if (errorName) detail += errorName;
-                    if (pageNumber) detail += " | Pagina: " + pageNumber;
-                    if (errorInfo) detail += " | " + errorInfo;
-
-                    if (errorDetail && errorDetail.length) {
-                        for (var k = 0; k < errorDetail.length; k++) {
-                            var item = errorDetail[k];
-                            var itemLabel = item.label || item[0];
-                            var itemDescription = item.description || item[1];
-                            if (itemLabel) detail += " | " + itemLabel;
-                            if (itemDescription) detail += ": " + itemDescription;
-                        }
-                    }
-
-                    result.details.push(detail || String(finding));
+            if (errorDetail && errorDetail.length) {
+                for (var k = 0; k < errorDetail.length; k++) {
+                    var item = errorDetail[k];
+                    var itemLabel = item.label || item[0];
+                    var itemDescription = item.description || item[1];
+                    if (itemLabel) detail += " | " + itemLabel;
+                    if (itemDescription) detail += ": " + itemDescription;
                 }
             }
-        } catch (detailsError) {
-            result.details.push("No se pudieron leer los detalles: " + getErrorDetails(detailsError));
+
+            result.details.push(detail || String(finding));
         }
 
-        if (result.details.length === 0) result.details.push(processResults);
+        if (result.details.length === 0) {
+            result.details.push(processResults || "Preflight devolvio hallazgos sin descripcion.");
+        }
+
         return result;
 
     } catch (preflightError) {
