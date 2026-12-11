@@ -351,10 +351,18 @@ function runDocumentPreflight(doc) {
         var findings = aggregated && aggregated.length > 2 ? aggregated[2] : null;
         var findingCount = findings && findings.length ? findings.length : 0;
 
-        // "None" o una lista agregada vacía significa que no hay hallazgos.
-        if (processResults.toLowerCase() === "none" || findingCount === 0) {
+        // "None" o una lista agregada existente y vacía significa que no hay hallazgos.
+        if (processResults.toLowerCase() === "none" ||
+            (findings !== null && findings.length === 0)) {
             result.passed = true;
             writeLog("PREFLIGHT: sin hallazgos. Se permite exportar.");
+            return result;
+        }
+
+        // Si InDesign informa un resultado distinto de "None" pero no entrega
+        // la lista agregada, no se debe asumir que el documento está correcto.
+        if (findings === null) {
+            result.details.push("Preflight devolvio un resultado sin lista de hallazgos: " + processResults);
             return result;
         }
 
