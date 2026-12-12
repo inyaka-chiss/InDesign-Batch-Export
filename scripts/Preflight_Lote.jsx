@@ -8,18 +8,9 @@ function selectWindowsFolder(title) {
     var psFile = File(tempPath + "/InDesign_Preflight_Selector_" + stamp + ".ps1");
     var batFile = File(tempPath + "/InDesign_Preflight_Selector_" + stamp + ".bat");
     var resultFile = File(tempPath + "/InDesign_Preflight_Carpeta_" + stamp + ".txt");
-    var selectorLog = File(tempPath + "/InDesign_Preflight_Selector_Error.log");
 
     function psQuote(value) {
         return "'" + value.replace(/'/g, "''") + "'";
-    }
-
-    function writeSelectorLog(message) {
-        selectorLog.encoding = "UTF-8";
-        if (selectorLog.open("a")) {
-            selectorLog.writeln("[" + new Date().toString() + "] " + message);
-            selectorLog.close();
-        }
     }
 
     try {
@@ -57,8 +48,6 @@ function selectWindowsFolder(title) {
         batFile.write(batScript);
         batFile.close();
 
-        writeSelectorLog("Iniciando selector: " + title);
-        writeSelectorLog("Archivo BAT: " + batFile.fsName);
         if (!batFile.execute()) throw new Error("Windows no pudo iniciar el archivo BAT.");
 
         var startTime = new Date().getTime();
@@ -77,16 +66,14 @@ function selectWindowsFolder(title) {
         if (selectedPath === "CANCELLED" || !selectedPath) return null;
         var selectedFolder = Folder(selectedPath);
         if (!selectedFolder.exists) throw new Error("La carpeta seleccionada no existe: " + selectedPath);
-        writeSelectorLog("Carpeta seleccionada: " + selectedFolder.fsName);
         return selectedFolder;
     } catch (e) {
-        writeSelectorLog("ERROR en selector: " + e.message);
-        alert("Error en el selector de carpetas de Windows:\n\n" + e.message +
-            "\n\nRegistro del selector:\n" + selectorLog.fsName);
+        alert("Error en el selector de carpetas de Windows:\n\n" + e.message);
         return null;
     } finally {
         if (psFile.exists) psFile.remove();
         if (batFile.exists) batFile.remove();
+        if (resultFile.exists) resultFile.remove();
     }
 }
 
@@ -104,36 +91,6 @@ function collectInddFiles(folder, results, visitedFolders) {
             collectInddFiles(items[i], results, visitedFolders);
         }
     }
-}
-
-function ensureFolderExists(folder) {
-    if (folder.exists) return true;
-    var parent = folder.parent;
-    if (!parent || parent.fsName === folder.fsName) return false;
-    if (!parent.exists && !ensureFolderExists(parent)) return false;
-    return folder.create();
-}
-
-function removeEmptyReportFolders(folder, rootPath) {
-    var items = folder.getFiles();
-    for (var i = 0; i < items.length; i++) {
-        if (items[i] instanceof Folder) {
-            removeEmptyReportFolders(items[i], rootPath);
-        }
-    }
-
-    if (folder.fsName !== rootPath && folder.getFiles().length === 0) {
-        try { folder.remove(); } catch (e) {}
-    }
-}
-
-function getRelativeFolderPath(rootFolder, childFolder) {
-    var rootPath = rootFolder.fsName;
-    if (rootPath.charAt(rootPath.length - 1) !== "/" &&
-        rootPath.charAt(rootPath.length - 1) !== "\\") {
-        rootPath += "/";
-    }
-    return childFolder.fsName.substring(rootPath.length).replace(/\\/g, "/");
 }
 
 function getReadableFileName(file) {
@@ -164,10 +121,71 @@ function processHasPreflightErrors(process) {
     return resultText !== "" && !/^none$/i.test(resultText);
 }
 
+function showPreflightSummary(totalFiles, failedFiles, processingErrors) {
+    var lines = [];
+    if (failedFiles.length === 0) {
+        lines.push("Ningún archivo presentó errores de Preflight.");
+    } else {
+        lines.push("ARCHIVOS AFECTADOS:");
+        for (var i = 0; i < failedFiles.length; i++) {
+            lines.push("- " + failedFiles[i].fsName);
+        }
+    }
+
+    if (processingErrors.length > 0) {
+        lines.push("");
+        lines.push("ERRORES DE PROCESAMIENTO:");
+        for (var e = 0; e < processingErrors.length; e++) {
+            lines.push("- " + processingErrors[e]);
+        }
+    }
+
+    var dialog = new Window("dialog", "Resultado del Preflight");
+    dialog.orientation = "column";
+    dialog.alignChildren = ["fill", "top"];
+    dialog.add("statictext", undefined,
+        "Archivos revisados: " + totalFiles +
+        "\rArchivos con errores de Preflight: " + failedFiles.length +
+        "\rErrores de procesamiento: " + processingErrors.length);
+
+    var details = dialog.add("edittext", undefined, lines.join("\r"), {
+        multiline: true,
+        readonly: true,
+        scrolling: true
+    });
+    details.preferredSize = [700, 330];
+
+    var buttons = dialog.add("group");
+    buttons.alignment = "right";
+    var closeButton = buttons.add("button", undefined, "Cerrar");
+    var fixButton = buttons.add("button", undefined, "Arreglar Errores");
+    fixButton.enabled = failedFiles.length > 0;
+    closeButton.onClick = function () { dialog.close(0); };
+    fixButton.onClick = function () { dialog.close(1); };
+    closeButton.active = true;
+
+    return dialog.show() === 1;
+}
+
+function openAffectedFiles(files) {
+    var openErrors = [];
+    for (var i = 0; i < files.length; i++) {
+        try {
+            app.open(files[i], true);
+        } catch (e) {
+            openErrors.push(files[i].fsName + ": " + e.toString());
+        }
+    }
+
+    if (openErrors.length > 0) {
+        alert("No se pudieron abrir algunos archivos:\r\r" + openErrors.join("\r"));
+    }
+}
+
 /*
     Preflight por lotes para Adobe InDesign.
     Analiza los archivos INDD de una carpeta, uno por uno, sin guardar cambios.
-    Los informes individuales se crean solamente para los documentos con errores.
+    No crea informes ni archivos de salida.
 */
 
 (function () {
@@ -212,14 +230,6 @@ function processHasPreflightErrors(process) {
         return;
     }
 
-    var reportFolder = new Folder(sourceFolder.fsName + "/Informes_Preflight");
-    if (!reportFolder.exists && !reportFolder.create()) {
-        alert("No se pudo crear la carpeta de informes:\r" + reportFolder.fsName);
-        return;
-    }
-    // Quitar carpetas vacías que quedaron de los falsos positivos anteriores.
-    removeEmptyReportFolders(reportFolder, reportFolder.fsName);
-
     var failed = [];
     var processingErrors = [];
     var oldEnableRedraw = app.scriptPreferences.enableRedraw;
@@ -240,17 +250,7 @@ function processHasPreflightErrors(process) {
                 var hasFindings = processHasPreflightErrors(process);
 
                 if (hasFindings) {
-                    var relativeFolder = getRelativeFolderPath(sourceFolder, files[i].parent);
-                    var reportDir = new Folder(reportFolder.fsName + (relativeFolder ? "/" + relativeFolder : ""));
-                    if (!ensureFolderExists(reportDir)) {
-                        throw new Error("No se pudo crear la carpeta del informe: " + reportDir.fsName);
-                    }
-                    var reportFile = new File(reportDir.fsName + "/" + getReadableFileName(files[i]).replace(/\.indd$/i, "") + "_Preflight.txt");
-                    process.saveReport(reportFile, false);
-                    if (!reportFile.exists || reportFile.length <= 0) {
-                        throw new Error("InDesign no creó el informe de Preflight: " + reportFile.fsName);
-                    }
-                    failed.push(files[i].fsName + " -> " + reportFile.fsName);
+                    failed.push(files[i]);
                 }
             } catch (fileError) {
                 processingErrors.push(getReadableFileName(files[i]) + ": " + fileError.toString());
@@ -264,30 +264,8 @@ function processHasPreflightErrors(process) {
         app.scriptPreferences.userInteractionLevel = oldInteractionLevel;
     }
 
-    var summary = new File(reportFolder.fsName + "/Resumen_Preflight.txt");
-    summary.encoding = "UTF-8";
-    if (summary.open("w")) {
-        summary.write("\uFEFF");
-        summary.writeln("RESUMEN DE PREFLIGHT");
-        summary.writeln("Perfil: " + selectedProfile.name);
-        summary.writeln("Carpeta: " + sourceFolder.fsName);
-        summary.writeln("Archivos revisados: " + files.length);
-        summary.writeln("Archivos con errores: " + failed.length);
-        summary.writeln("Errores de procesamiento: " + processingErrors.length);
-        summary.writeln("");
-        summary.writeln("DOCUMENTOS CON ERRORES");
-        if (failed.length === 0) summary.writeln("Ninguno.");
-        for (var f = 0; f < failed.length; f++) summary.writeln("- " + failed[f]);
-        summary.writeln("");
-        summary.writeln("ERRORES AL PROCESAR");
-        if (processingErrors.length === 0) summary.writeln("Ninguno.");
-        for (var e = 0; e < processingErrors.length; e++) summary.writeln("- " + processingErrors[e]);
-        summary.close();
+    if (showPreflightSummary(files.length, failed, processingErrors)) {
+        openAffectedFiles(failed);
     }
-
-    alert("Preflight terminado.\r\rArchivos revisados: " + files.length +
-        "\rCon errores: " + failed.length +
-        "\rErrores de procesamiento: " + processingErrors.length +
-        "\r\rInformes: " + reportFolder.fsName);
 })();
 
