@@ -123,6 +123,14 @@ function getRelativeFolderPath(rootFolder, childFolder) {
     return childFolder.fsName.substring(rootPath.length).replace(/\\/g, "/");
 }
 
+function getReadableFileName(file) {
+    try {
+        return decodeURI(file.name);
+    } catch (e) {
+        return file.name;
+    }
+}
+
 /*
     Preflight por lotes para Adobe InDesign.
     Analiza los archivos INDD de una carpeta, uno por uno, sin guardar cambios.
@@ -190,33 +198,31 @@ function getRelativeFolderPath(rootFolder, childFolder) {
             try {
                 doc = app.open(files[i], false);
                 process = app.preflightProcesses.add(doc, selectedProfile);
-                var completed = process.waitForProcess();
 
-                if (!completed) {
-                    processingErrors.push(files[i].name + ": el proceso de Preflight no terminó.");
+                // Adobe recomienda esperar y luego leer processResults. El valor
+                // booleano de waitForProcess no se usa como indicador de errores.
+                process.waitForProcess();
+                var results = process.aggregatedResults;
+                var hasFindings = false;
+                if (results && results.length > 0 && results[0].results) {
+                    hasFindings = results[0].results.length > 0;
                 } else {
-                    var results = process.aggregatedResults;
-                    var hasFindings = false;
-                    if (results && results.length > 0 && results[0].results) {
-                        hasFindings = results[0].results.length > 0;
-                    } else {
-                        var resultText = String(process.processResults);
-                        hasFindings = resultText !== "None" && resultText !== "";
-                    }
+                    var resultText = String(process.processResults);
+                    hasFindings = resultText !== "None" && resultText !== "";
+                }
 
-                    if (hasFindings) {
-                        var relativeFolder = getRelativeFolderPath(sourceFolder, files[i].parent);
-                        var reportDir = new Folder(reportFolder.fsName + (relativeFolder ? "/" + relativeFolder : ""));
-                        if (!ensureFolderExists(reportDir)) {
-                            throw new Error("No se pudo crear la carpeta del informe: " + reportDir.fsName);
-                        }
-                        var reportFile = new File(reportDir.fsName + "/" + files[i].name.replace(/\.indd$/i, "") + "_Preflight.txt");
-                        process.saveReport(reportFile, false);
-                        failed.push(files[i].fsName + " -> " + reportFile.fsName);
+                if (hasFindings) {
+                    var relativeFolder = getRelativeFolderPath(sourceFolder, files[i].parent);
+                    var reportDir = new Folder(reportFolder.fsName + (relativeFolder ? "/" + relativeFolder : ""));
+                    if (!ensureFolderExists(reportDir)) {
+                        throw new Error("No se pudo crear la carpeta del informe: " + reportDir.fsName);
                     }
+                    var reportFile = new File(reportDir.fsName + "/" + getReadableFileName(files[i]).replace(/\.indd$/i, "") + "_Preflight.txt");
+                    process.saveReport(reportFile, false);
+                    failed.push(files[i].fsName + " -> " + reportFile.fsName);
                 }
             } catch (fileError) {
-                processingErrors.push(files[i].name + ": " + fileError.toString());
+                processingErrors.push(getReadableFileName(files[i]) + ": " + fileError.toString());
             } finally {
                 try { if (process && process.isValid) process.remove(); } catch (removeError) {}
                 try { if (doc && doc.isValid) doc.close(SaveOptions.NO); } catch (closeError) {}
@@ -230,6 +236,7 @@ function getRelativeFolderPath(rootFolder, childFolder) {
     var summary = new File(reportFolder.fsName + "/Resumen_Preflight.txt");
     summary.encoding = "UTF-8";
     if (summary.open("w")) {
+        summary.write("\uFEFF");
         summary.writeln("RESUMEN DE PREFLIGHT");
         summary.writeln("Perfil: " + selectedProfile.name);
         summary.writeln("Carpeta: " + sourceFolder.fsName);
