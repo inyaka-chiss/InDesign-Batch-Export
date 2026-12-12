@@ -90,6 +90,39 @@ function selectWindowsFolder(title) {
     }
 }
 
+function collectInddFiles(folder, results, visitedFolders) {
+    if (!visitedFolders) visitedFolders = {};
+    var folderKey = folder.fsName.toLowerCase();
+    if (visitedFolders[folderKey]) return;
+    visitedFolders[folderKey] = true;
+
+    var items = folder.getFiles();
+    for (var i = 0; i < items.length; i++) {
+        if (items[i] instanceof File && /\.indd$/i.test(items[i].name)) {
+            results.push(items[i]);
+        } else if (items[i] instanceof Folder) {
+            collectInddFiles(items[i], results, visitedFolders);
+        }
+    }
+}
+
+function ensureFolderExists(folder) {
+    if (folder.exists) return true;
+    var parent = folder.parent;
+    if (!parent || parent.fsName === folder.fsName) return false;
+    if (!parent.exists && !ensureFolderExists(parent)) return false;
+    return folder.create();
+}
+
+function getRelativeFolderPath(rootFolder, childFolder) {
+    var rootPath = rootFolder.fsName;
+    if (rootPath.charAt(rootPath.length - 1) !== "/" &&
+        rootPath.charAt(rootPath.length - 1) !== "\\") {
+        rootPath += "/";
+    }
+    return childFolder.fsName.substring(rootPath.length).replace(/\\/g, "/");
+}
+
 /*
     Preflight por lotes para Adobe InDesign.
     Analiza los archivos INDD de una carpeta, uno por uno, sin guardar cambios.
@@ -125,12 +158,11 @@ function selectWindowsFolder(title) {
     if (profileDialog.show() !== 1) return;
 
     var selectedProfile = profiles[profileList.selection.index];
-    var files = sourceFolder.getFiles(function (item) {
-        return item instanceof File && /\.indd$/i.test(item.name);
-    });
+    var files = [];
+    collectInddFiles(sourceFolder, files);
     files.sort(function (a, b) {
-        var left = a.name.toLowerCase();
-        var right = b.name.toLowerCase();
+        var left = a.fsName.toLowerCase();
+        var right = b.fsName.toLowerCase();
         return left < right ? -1 : (left > right ? 1 : 0);
     });
 
@@ -173,9 +205,14 @@ function selectWindowsFolder(title) {
                     }
 
                     if (hasFindings) {
-                        var reportFile = new File(reportFolder.fsName + "/" + files[i].displayName.replace(/\.indd$/i, "") + "_Preflight.txt");
+                        var relativeFolder = getRelativeFolderPath(sourceFolder, files[i].parent);
+                        var reportDir = new Folder(reportFolder.fsName + (relativeFolder ? "/" + relativeFolder : ""));
+                        if (!ensureFolderExists(reportDir)) {
+                            throw new Error("No se pudo crear la carpeta del informe: " + reportDir.fsName);
+                        }
+                        var reportFile = new File(reportDir.fsName + "/" + files[i].name.replace(/\.indd$/i, "") + "_Preflight.txt");
                         process.saveReport(reportFile, false);
-                        failed.push(files[i].name + " -> " + reportFile.fsName);
+                        failed.push(files[i].fsName + " -> " + reportFile.fsName);
                     }
                 }
             } catch (fileError) {
