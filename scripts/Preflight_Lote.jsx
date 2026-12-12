@@ -114,6 +114,19 @@ function ensureFolderExists(folder) {
     return folder.create();
 }
 
+function removeEmptyReportFolders(folder, rootPath) {
+    var items = folder.getFiles();
+    for (var i = 0; i < items.length; i++) {
+        if (items[i] instanceof Folder) {
+            removeEmptyReportFolders(items[i], rootPath);
+        }
+    }
+
+    if (folder.fsName !== rootPath && folder.getFiles().length === 0) {
+        try { folder.remove(); } catch (e) {}
+    }
+}
+
 function getRelativeFolderPath(rootFolder, childFolder) {
     var rootPath = rootFolder.fsName;
     if (rootPath.charAt(rootPath.length - 1) !== "/" &&
@@ -204,6 +217,8 @@ function processHasPreflightErrors(process) {
         alert("No se pudo crear la carpeta de informes:\r" + reportFolder.fsName);
         return;
     }
+    // Quitar carpetas vacías que quedaron de los falsos positivos anteriores.
+    removeEmptyReportFolders(reportFolder, reportFolder.fsName);
 
     var failed = [];
     var processingErrors = [];
