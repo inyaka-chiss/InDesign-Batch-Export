@@ -131,6 +131,26 @@ function getReadableFileName(file) {
     }
 }
 
+function processHasPreflightErrors(process) {
+    var aggregated = process.aggregatedResults;
+    var errorList = null;
+
+    // ExtendScript expone aggregatedResults como [nombreDocumento, perfil, errores].
+    if (aggregated && aggregated.length >= 3 && aggregated[2] instanceof Array) {
+        errorList = aggregated[2];
+    } else if (aggregated && aggregated.length > 0 &&
+               aggregated[0] && aggregated[0].results instanceof Array) {
+        // Compatibilidad con versiones que devuelven objetos por documento.
+        errorList = aggregated[0].results;
+    }
+
+    if (errorList !== null) return errorList.length > 0;
+
+    var resultText = String(process.processResults);
+    resultText = resultText.replace(/^\uFEFF/, "").replace(/^\s+|\s+$/g, "");
+    return resultText !== "" && !/^none$/i.test(resultText);
+}
+
 /*
     Preflight por lotes para Adobe InDesign.
     Analiza los archivos INDD de una carpeta, uno por uno, sin guardar cambios.
@@ -202,14 +222,7 @@ function getReadableFileName(file) {
                 // Adobe recomienda esperar y luego leer processResults. El valor
                 // booleano de waitForProcess no se usa como indicador de errores.
                 process.waitForProcess();
-                var results = process.aggregatedResults;
-                var hasFindings = false;
-                if (results && results.length > 0 && results[0].results) {
-                    hasFindings = results[0].results.length > 0;
-                } else {
-                    var resultText = String(process.processResults);
-                    hasFindings = resultText !== "None" && resultText !== "";
-                }
+                var hasFindings = processHasPreflightErrors(process);
 
                 if (hasFindings) {
                     var relativeFolder = getRelativeFolderPath(sourceFolder, files[i].parent);
@@ -219,6 +232,9 @@ function getReadableFileName(file) {
                     }
                     var reportFile = new File(reportDir.fsName + "/" + getReadableFileName(files[i]).replace(/\.indd$/i, "") + "_Preflight.txt");
                     process.saveReport(reportFile, false);
+                    if (!reportFile.exists || reportFile.length <= 0) {
+                        throw new Error("InDesign no creó el informe de Preflight: " + reportFile.fsName);
+                    }
                     failed.push(files[i].fsName + " -> " + reportFile.fsName);
                 }
             } catch (fileError) {
