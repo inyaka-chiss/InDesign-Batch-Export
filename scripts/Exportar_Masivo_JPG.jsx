@@ -1,4 +1,4 @@
-﻿#target "InDesign"
+#target "InDesign"
 
 /************************************************************
  * EXPORTADOR MASIVO INDESIGN A JPG
@@ -32,7 +32,7 @@ var CONFIG = {
     // 2  = Dos niveles de subcarpetas
     // 3  = Tres niveles de subcarpetas
     // -1 = Todos los niveles
-    nivelesSubcarpetas: 1,
+    nivelesSubcarpetas: 2,
 
     // EXPORTACION DE PAGINAS
     // true  = Un JPG independiente por pagina
@@ -608,3 +608,4 @@ writeLog("LOG: " + (logFile ? logFile.fsName : "No disponible"));
 if (CONFIG.mostrarInforme) {
     alert(report + "\n\nARCHIVO LOG:\n" + (logFile ? logFile.fsName : "No disponible"));
 }
+
